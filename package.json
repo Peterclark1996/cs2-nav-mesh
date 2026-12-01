@@ -1,0 +1,46 @@
+{
+    "name": "cs2-nav-mesh",
+    "version": "0.1.0",
+    "description": "Valve's navigation mesh generator ported to TypeScript for cs_script in Counter-Strike 2 maps: generate a nav mesh at runtime, A* path finding, debug drawing and JSON save/load.",
+    "type": "module",
+    "license": "SEE LICENSE IN LICENSE-SOURCE-SDK",
+    "keywords": [
+        "cs2",
+        "counter-strike",
+        "cs_script",
+        "navmesh",
+        "nav-mesh",
+        "pathfinding",
+        "a-star",
+        "source2",
+        "mapping"
+    ],
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./package.json": "./package.json"
+    },
+    "files": [
+        "dist",
+        "types",
+        "README.md",
+        "LICENSE-SOURCE-SDK"
+    ],
+    "sideEffects": false,
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json && bun run scripts/postbuild.ts",
+        "typecheck": "tsc -p tsconfig.json --noEmit",
+        "lint": "biome check .",
+        "lint:fix": "biome check --write .",
+        "test": "bun test"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "2.2.4",
+        "@types/bun": "^1.2.0",
+        "typescript": "^5.9.3"
+    }
+}
