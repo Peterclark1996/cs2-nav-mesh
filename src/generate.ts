@@ -39,7 +39,7 @@ export interface GenerateNavMeshOptions {
     ignoreEntities?: Entity[]
     /** Classnames that "walkable" traces pass through - doors and breakables by default. */
     walkableClassnames?: readonly string[]
-    /** Log progress to the console (`true`), or to your own function. */
+    /** Log each phase, and progress every second, to the console (`true`) or to your own function. */
     log?: boolean | ((message: string) => void)
     /** Generate against a custom world instead of cs_script traces. */
     world?: NavWorld
@@ -68,6 +68,9 @@ export interface LoadNavMeshOptions {
 }
 
 const SPAWN_CLASSNAMES = ["info_player_terrorist", "info_player_counterterrorist", "info_player_start"] as const
+
+/** Milliseconds between progress messages while generating. */
+const PROGRESS_LOG_INTERVAL = 1000
 
 const isVector = (value: Vector | readonly Vector[]): value is Vector => !Array.isArray(value)
 
@@ -106,6 +109,27 @@ const createGenerator = (options: GenerateNavMeshOptions): { generator: NavMeshG
     return { generator, world, log }
 }
 
+const getProgress = (generator: NavMeshGenerator, startedAt: number): NavGenerationProgress => ({
+    phase: generator.phase,
+    nodes: generator.nodeCount,
+    areas: generator.mesh.areas.length,
+    elapsedMs: Date.now() - startedAt
+})
+
+/** Run the generator, logging its progress every second. */
+function* runWithProgressLog(generator: NavMeshGenerator, log: (message: string) => void, startedAt: number): Generator<void, void, void> {
+    let nextLogAt = startedAt + PROGRESS_LOG_INTERVAL
+    for (const _ of generator.run()) {
+        const now = Date.now()
+        if (now >= nextLogAt) {
+            const { phase, nodes, areas, elapsedMs } = getProgress(generator, startedAt)
+            log(`${Math.floor(elapsedMs / 1000)}s: ${phase} - ${nodes} nodes, ${areas} areas`)
+            nextLogAt = now + PROGRESS_LOG_INTERVAL
+        }
+        yield
+    }
+}
+
 /** The generated mesh as Valve would have it after saving and reloading the `.nav` file. */
 const finish = (generator: NavMeshGenerator, world: NavWorld): NavMesh => {
     const mesh = new NavMesh({ world })
@@ -118,8 +142,8 @@ const finish = (generator: NavMeshGenerator, world: NavWorld): NavMesh => {
  * map - use `generateNavMeshAsync` to spread the work over several ticks instead.
  */
 export const generateNavMesh = (options: GenerateNavMeshOptions = {}): NavMesh => {
-    const { generator, world } = createGenerator(options)
-    const steps = generator.run()
+    const { generator, world, log } = createGenerator(options)
+    const steps = runWithProgressLog(generator, log, Date.now())
     while (!steps.next().done) {
         // run to completion
     }
@@ -131,20 +155,15 @@ export const generateNavMesh = (options: GenerateNavMeshOptions = {}): NavMesh =
  * server keeps running while it generates.
  */
 export const generateNavMeshAsync = async (options: GenerateNavMeshAsyncOptions = {}): Promise<NavMesh> => {
-    const { generator, world } = createGenerator(options)
+    const { generator, world, log } = createGenerator(options)
     const budget = Math.max(options.msPerTick ?? 8, 1)
     const startedAt = Date.now()
-    const steps = generator.run()
+    const steps = runWithProgressLog(generator, log, startedAt)
 
     let deadline = Date.now() + budget
     while (!steps.next().done) {
         if (Date.now() < deadline) continue
-        options.onProgress?.({
-            phase: generator.phase,
-            nodes: generator.nodeCount,
-            areas: generator.mesh.areas.length,
-            elapsedMs: Date.now() - startedAt
-        })
+        options.onProgress?.(getProgress(generator, startedAt))
         await Instance.Delay(1 / 64)
         deadline = Date.now() + budget
     }

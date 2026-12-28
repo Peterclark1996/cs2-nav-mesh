@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, test } from "bun:test"
+import { beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { generateNavMesh, generateNavMeshAsync, NavAttribute, type NavMesh, saveNavMesh } from "../src/index.js"
 import { BrushWorld, box, floor, ramp } from "./brush-world.js"
-import { fakeWorld, resetFake } from "./fake-instance.js"
+import { fakeWorld, recorded, resetFake } from "./fake-instance.js"
 
 beforeEach(resetFake)
 
@@ -164,6 +164,28 @@ describe("generateNavMesh", () => {
         const syncMesh = generateNavMesh({ world: world(), origin: { x: -200, y: 0, z: 32 } })
         expect(saveNavMesh(asyncMesh)).toBe(saveNavMesh(syncMesh))
         expect(progress.length).toBeGreaterThan(1)
+    })
+
+    test("logs progress to the console every second", async () => {
+        // a clock that moves 100ms every time it is read
+        let now = 0
+        const clock = spyOn(Date, "now").mockImplementation(() => {
+            now += 100
+            return now
+        })
+        try {
+            for (const generate of [generateNavMesh, generateNavMeshAsync]) {
+                recorded.messages.length = 0
+                await generate({ world: new BrushWorld([floor(200)]), origin: { x: 0, y: 0, z: 32 }, log: true })
+                const seconds = recorded.messages.flatMap(m => m.match(/^\[cs2-nav-mesh\] (\d+)s: [a-z ]+ - \d+ nodes, \d+ areas$/)?.[1] ?? []).map(Number)
+                expect(seconds.length).toBeGreaterThan(3)
+                seconds.forEach((second, i) => {
+                    if (i > 0) expect(second - (seconds[i - 1] ?? 0)).toBeWithin(1, 3)
+                })
+            }
+        } finally {
+            clock.mockRestore()
+        }
     })
 
     test("the cs_script world adapter reproduces Source trace results", () => {

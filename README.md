@@ -67,7 +67,7 @@ the one to use - it does `msPerTick` milliseconds of work per tick and keeps the
 | `settings` | Valve's | The generation convars: `slopeLimit` (`nav_slope_limit`, 0.7), `slopeTolerance`, `coplanarSlopeLimit`, `areaMaxSize` (`nav_area_max_size`, 50), `displacementTest`, `generateFencetops`, `fixupJumpAreas`, `generateJumpConnections`. |
 | `ignoreEntities` | `[]` | Entities every trace ignores. Players are always ignored. |
 | `walkableClassnames` | doors, breakables | Entities the generator walks through, like Valve's `CTraceFilterWalkableEntities`. |
-| `log` | off | `true` to log progress to the console, or your own `(message) => void`. |
+| `log` | off | `true` to log each phase, and progress every second, to the console, or your own `(message) => void`. |
 | `msPerTick` | `8` | (async) milliseconds of work per tick. |
 | `onProgress` | | (async) called every tick with `{ phase, nodes, areas, elapsedMs }`. |
 | `world` | cs_script traces | Generate against your own `NavWorld` (anything that can trace a box and a line). |
