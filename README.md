@@ -11,6 +11,7 @@ overlay, and save / load it as JSON.
   returning walkable waypoints.
 - **Debug mode** - renders areas, connections and ladders with `Instance.DebugLine`.
 - **JSON save / load** - generate once, ship or persist the result.
+- **Tiny text encoding** - a mesh of 1000 areas fits in about 2 KB of text, to ship it inside your script.
 - **Just a library** - no CLI, no dev server, no runtime dependencies. Works with
   [cs_script-extended](https://github.com/Peterclark1996/cs_script-extended) or any setup that bundles your scripts.
 
@@ -139,8 +140,32 @@ loaded mesh behaves exactly like the generated one - same ids, same paths. Gener
 generate once and keep the result, for example:
 
 - save it with `Instance.SetSaveData(json)` and load it on the next map start with `Instance.GetSaveData()`, or
-- log it, paste it into a `.json` file next to your scripts and import it (rollup's JSON plugin) so the map ships
-  with its mesh.
+- ship it with the map, see below.
+
+### Shipping a mesh in your script
+
+```ts
+const text = encodeNavMesh(mesh)      // the shortest text possible, about 2 characters per area
+const mesh = decodeNavMesh(text)
+```
+
+Log `encodeNavMesh(mesh)` once, then paste it into your script as a string:
+
+```ts
+const mesh = decodeNavMesh("...")
+```
+
+The text is plain printable ASCII without quotes, backslashes, `$`, `%` or spaces, so it needs no escaping, and line
+breaks in it are ignored. A checksum makes `decodeNavMesh` throw on damaged text instead of returning a broken mesh.
+
+| Generated test map | Areas | JSON | JSON, brotli + base64 | `encodeNavMesh` |
+| --- | --- | --- | --- | --- |
+| Town (buildings, stairs, crates, rotated walls) | 962 | 144,398 | 25,395 | 2,077 |
+| Rough terrain | 4035 | 779,738 | 211,422 | 5,989 |
+
+To get that small it isn't exact, unlike the JSON: positions are rounded to 1 unit (`encodeNavMesh(mesh, { precision:
+0.25 })` for finer), and areas and ladders get new ids. Attributes and connections are all kept. Encode again after
+updating this package if `decodeNavMesh` says the text is from a different version.
 
 ## How close is it to Valve's generator?
 

@@ -2,6 +2,7 @@
 
 export type { Extent, NavConnect } from "./area.js"
 export { NavArea } from "./area.js"
+export { decodeNavMesh, type EncodeNavMeshOptions, encodeNavMesh } from "./compact.js"
 export {
     ClimbUpHeight,
     DeathDrop,
