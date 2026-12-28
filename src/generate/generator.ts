@@ -177,32 +177,21 @@ export class NavMeshGenerator {
         return true
     }
 
-    /** `CNavMesh::CreateLadder( absMin, absMax )`: add a ladder from its world bounds. */
-    addLadder(absMin: Vector, absMax: Vector): NavLadder {
+    /**
+     * `CNavMesh::CreateLadder( absMin, absMax )`: add a ladder from its world bounds.
+     * `facing` is the direction its climbable side faces, worked out from the surrounding walls if not given.
+     */
+    addLadder(absMin: Vector, absMax: Vector, facing?: NavDirType): NavLadder {
         // compute top & bottom of ladder
         const top = vec((absMin.x + absMax.x) / 2.0, (absMin.y + absMax.y) / 2.0, absMax.z)
         const bottom = vec(top.x, top.y, absMin.z)
         const ladder = this.mesh.createLadder(top, bottom)
 
-        // determine facing - assumes "normal" runged ladder
         const xSize = absMax.x - absMin.x
         const ySize = absMax.y - absMin.y
-        if (xSize > ySize) {
-            // ladder is facing north or south - determine which way
-            // "pull in" traceline from bottom and top in case ladder abuts floor and/or ceiling
-            const from = vadd(ladder.bottom, vec(0.0, GenerationStepSize, GenerationStepSize / 2))
-            const to = vadd(ladder.top, vec(0.0, GenerationStepSize, -GenerationStepSize / 2))
-            const result = this.world.traceLine(from, to, "solid")
-            ladder.setDir(result.fraction !== 1.0 || result.startSolid ? NORTH : SOUTH)
-            ladder.width = xSize
-        } else {
-            // ladder is facing east or west - determine which way
-            const from = vadd(ladder.bottom, vec(GenerationStepSize, 0.0, GenerationStepSize / 2))
-            const to = vadd(ladder.top, vec(GenerationStepSize, 0.0, -GenerationStepSize / 2))
-            const result = this.world.traceLine(from, to, "solid")
-            ladder.setDir(result.fraction !== 1.0 || result.startSolid ? WEST : EAST)
-            ladder.width = ySize
-        }
+        const dir = facing ?? this.findLadderFacing(ladder, xSize, ySize)
+        ladder.setDir(dir)
+        ladder.width = dir === NORTH || dir === SOUTH ? xSize : ySize
 
         // adjust top and bottom of ladder to make sure they are reachable
         const along = vsub(ladder.top, ladder.bottom)
@@ -238,6 +227,48 @@ export class NavMeshGenerator {
         // Valve calls ConnectGeneratedLadder here as well, but with no areas yet it finds nothing.
         this.mesh.ladderList.push(ladder)
         return ladder
+    }
+
+    /** Determine which way a ladder faces - assumes "normal" runged ladder, wider than it is deep. */
+    private findLadderFacing(ladder: NavLadder, xSize: number, ySize: number): NavDirType {
+        const facesNorthSouth = xSize > ySize
+        const wallOnPositiveSide = facesNorthSouth ? NORTH : WEST
+        const wallOnNegativeSide = facesNorthSouth ? SOUTH : EAST
+        const sideways = (distance: number): Vector => (facesNorthSouth ? vec(0.0, distance, 0.0) : vec(distance, 0.0, 0.0))
+
+        // Not in Valve's code, which corrects its guess below with the climbable surface's normal. cs_script can't see
+        // that, so look for the wall the ladder is mounted on: the side with the nearest wall, over a few heights.
+        const halfDepth = (facesNorthSouth ? ySize : xSize) / 2.0
+        let positiveDistance = 0.0
+        let negativeDistance = 0.0
+        for (const t of [0.25, 0.5, 0.75]) {
+            const on = vadd(ladder.bottom, vscale(vsub(ladder.top, ladder.bottom), t))
+            positiveDistance += this.ladderWallDistance(on, sideways(1.0), halfDepth)
+            negativeDistance += this.ladderWallDistance(on, sideways(-1.0), halfDepth)
+        }
+        if (Math.abs(positiveDistance - negativeDistance) > 1.0) {
+            return positiveDistance < negativeDistance ? wallOnPositiveSide : wallOnNegativeSide
+        }
+
+        // Inconclusive (freestanding, or equally close walls on both sides), so do what Valve does.
+        // "pull in" traceline from bottom and top in case ladder abuts floor and/or ceiling
+        const from = vadd(vadd(ladder.bottom, sideways(GenerationStepSize)), vec(0.0, 0.0, GenerationStepSize / 2))
+        const to = vadd(vadd(ladder.top, sideways(GenerationStepSize)), vec(0.0, 0.0, -GenerationStepSize / 2))
+        const result = this.world.traceLine(from, to, "solid")
+        return result.fraction !== 1.0 || result.startSolid ? wallOnPositiveSide : wallOnNegativeSide
+    }
+
+    /** Distance from the middle of a ladder to the wall in the given direction, capped just past the ladder's bounds. */
+    private ladderWallDistance(on: Vector, direction: Vector, halfDepth: number): number {
+        const reach = halfDepth + GenerationStepSize
+        const end = vadd(on, vscale(direction, reach))
+        const result = this.world.traceLine(on, end, "solid")
+        if (!result.startSolid) return result.fraction * reach
+
+        // the ladder itself is solid or sunk into the wall, so start from just outside its bounds instead
+        const outside = halfDepth + 0.1
+        const outsideResult = this.world.traceLine(vadd(on, vscale(direction, outside)), end, "solid")
+        return outsideResult.startSolid ? outside : outside + outsideResult.fraction * (reach - outside)
     }
 
     // ------------------------------------------------------------------------------------------------

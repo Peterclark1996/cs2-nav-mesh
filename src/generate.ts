@@ -1,4 +1,5 @@
 import { type Entity, Instance } from "cs_script/point_script"
+import type { NavDirType } from "./constants.js"
 import { createCs2World } from "./cs2-world.js"
 import { type NavGenerationPhase, type NavGenerationSettings, NavMeshGenerator } from "./generate/generator.js"
 import type { Vector } from "./math.js"
@@ -10,6 +11,11 @@ import type { NavWorld } from "./world.js"
 export interface NavLadderBounds {
     mins: Vector
     maxs: Vector
+    /**
+     * The direction the climbable side faces, away from the wall (`NavDirection`: north is -Y, east is +X).
+     * Found by tracing for the wall by default; set it for freestanding ladders or ones with walls on both sides.
+     */
+    facing?: NavDirType
 }
 
 export interface GenerateNavMeshOptions {
@@ -89,7 +95,7 @@ const createGenerator = (options: GenerateNavMeshOptions): { generator: NavMeshG
         if (!generator.addWalkableSeed(origin)) log(`No ground below origin (${origin.x}, ${origin.y}, ${origin.z}), ignoring it.`)
     }
 
-    for (const ladder of options.ladders ?? []) generator.addLadder(ladder.mins, ladder.maxs)
+    for (const ladder of options.ladders ?? []) generator.addLadder(ladder.mins, ladder.maxs, ladder.facing)
 
     if (options.useSpawnPoint ?? origins.length === 0) {
         const spawn = findSpawnPoint()

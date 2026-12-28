@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import { generateNavMesh, NavAttribute, NavTraverse } from "../src/index.js"
-import { BrushWorld, box, floor } from "./brush-world.js"
+import { generateNavMesh, NavAttribute, NavDirection, type NavLadderBounds, NavTraverse } from "../src/index.js"
+import { type Brush, BrushWorld, box, floor } from "./brush-world.js"
 import { resetFake } from "./fake-instance.js"
 
 beforeEach(resetFake)
@@ -94,6 +94,44 @@ describe("ladders", () => {
 
         const down = mesh.findPath({ x: 0, y: 0, z: 200 }, { x: -200, y: 0, z: 0 })
         expect(down?.complete).toBe(true)
+    })
+
+    describe("facing", () => {
+        const facingOf = (brushes: Brush[], ladder: NavLadderBounds) =>
+            generateNavMesh({ world: new BrushWorld([floor(200), ...brushes]), origin: { x: -150, y: -150, z: 32 }, ladders: [ladder] }).ladders[0]?.dir
+        const alongX: NavLadderBounds = { mins: { x: -16, y: -4, z: 0 }, maxs: { x: 16, y: 4, z: 200 } }
+        const alongY: NavLadderBounds = { mins: { x: -4, y: -16, z: 0 }, maxs: { x: 4, y: 16, z: 200 } }
+
+        // thin enough that a vertical trace 25 units from the ladder passes behind them
+        const walls = {
+            north: box({ x: -100, y: -8, z: 0 }, { x: 100, y: -4, z: 200 }),
+            east: box({ x: 4, y: -100, z: 0 }, { x: 8, y: 100, z: 200 }),
+            south: box({ x: -100, y: 4, z: 0 }, { x: 100, y: 8, z: 200 }),
+            west: box({ x: -8, y: -100, z: 0 }, { x: -4, y: 100, z: 200 })
+        }
+
+        test("faces away from a thin wall on any side", () => {
+            expect(facingOf([walls.south], alongX)).toBe(NavDirection.NORTH)
+            expect(facingOf([walls.west], alongY)).toBe(NavDirection.EAST)
+            expect(facingOf([walls.north], alongX)).toBe(NavDirection.SOUTH)
+            expect(facingOf([walls.east], alongY)).toBe(NavDirection.WEST)
+        })
+
+        test("faces away from the wall when the ladder itself is solid", () => {
+            const solidLadder = box(alongX.mins, alongX.maxs)
+            expect(facingOf([walls.south, solidLadder], alongX)).toBe(NavDirection.NORTH)
+            expect(facingOf([walls.north, solidLadder], alongX)).toBe(NavDirection.SOUTH)
+        })
+
+        test("faces away from the nearer of two walls", () => {
+            const farther = box({ x: -100, y: 20, z: 0 }, { x: 100, y: 60, z: 200 })
+            expect(facingOf([walls.north, farther], alongX)).toBe(NavDirection.SOUTH)
+        })
+
+        test("an explicit facing wins", () => {
+            expect(facingOf([walls.south], { ...alongX, facing: NavDirection.SOUTH })).toBe(NavDirection.SOUTH)
+            expect(facingOf([], { ...alongX, facing: NavDirection.NORTH })).toBe(NavDirection.NORTH)
+        })
     })
 })
 

@@ -63,7 +63,7 @@ the one to use - it does `msPerTick` milliseconds of work per tick and keeps the
 | --- | --- | --- |
 | `origin` | T spawn | Position(s) to start sampling from, like Valve's `nav_mark_walkable`. Snapped to the 25 unit grid and dropped to the ground. Only walkable space connected to a seed gets areas. |
 | `useSpawnPoint` | `true` without `origin` | Also seed from the first `info_player_terrorist` (then CT, then `info_player_start`), which is what `nav_generate` does. |
-| `ladders` | `[]` | `{ mins, maxs }` world bounds of each ladder. cs_script can't read brush bounds, so take them from Hammer. |
+| `ladders` | `[]` | `{ mins, maxs, facing? }` world bounds of each ladder. cs_script can't read brush bounds, so take them from Hammer. `facing` is the `NavDirection` the climbable side faces (north is -Y, east is +X); by default it faces away from the nearest wall. |
 | `settings` | Valve's | The generation convars: `slopeLimit` (`nav_slope_limit`, 0.7), `slopeTolerance`, `coplanarSlopeLimit`, `areaMaxSize` (`nav_area_max_size`, 50), `displacementTest`, `generateFencetops`, `fixupJumpAreas`, `generateJumpConnections`. |
 | `ignoreEntities` | `[]` | Entities every trace ignores. Players are always ignored. |
 | `walkableClassnames` | doors, breakables | Entities the generator walks through, like Valve's `CTraceFilterWalkableEntities`. |
@@ -162,8 +162,8 @@ Given the same trace results it builds the same mesh. What it can't control is t
   matches the CS:GO-era generator, not necessarily a `.nav` compiled by CS2's tools.
 - **Only the mesh is generated** - not the analysis passes that follow it in Valve's tools (hiding / sniper spots,
   encounter spots, visibility, lighting). They don't change areas or connections.
-- Ladders must be passed in (see `ladders`), and their facing comes from their bounds only (Valve also reads the
-  climbable surface's normal, which cs_script can't see).
+- Ladders must be passed in (see `ladders`), and they face away from the nearest wall unless given a `facing` (Valve
+  reads the climbable surface's normal, which cs_script can't see).
 - The math runs in double precision rather than float, so values that land within a rounding error of a threshold
   can occasionally go the other way.
 
