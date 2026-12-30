@@ -1,6 +1,6 @@
 {
     "name": "cs2-nav-mesh",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Valve's navigation mesh generator ported to TypeScript for cs_script in Counter-Strike 2 maps: generate a nav mesh at runtime, A* path finding, debug drawing and JSON save/load.",
     "type": "module",
     "license": "SEE LICENSE IN LICENSE-SOURCE-SDK",

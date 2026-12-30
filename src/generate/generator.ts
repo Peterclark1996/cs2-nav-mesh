@@ -53,6 +53,7 @@ import type { NavLadder } from "../ladder.js"
 import { toInt, type Vector, vadd, vcopy, vdist2DSqr, vdot, vec, vequals, vlength, vlengthSqr, vnormalize, vscale, vsub } from "../math.js"
 import type { NavMesh } from "../mesh.js"
 import type { NavTraceResult, NavWorld } from "../world.js"
+import { type NavBlocker, NavBlockerSet } from "./blockers.js"
 import { JumpBuilder } from "./jumps.js"
 import { type NavNode, NavNodeSet } from "./node.js"
 
@@ -132,7 +133,11 @@ const MAX_JUMP_CONNECT_DEPTH = 64
 
 export class NavMeshGenerator {
     readonly mesh: NavMesh
+    /** The map with the nav blockers added to it. */
     private readonly world: NavWorld
+    /** Just the map, for looking at its geometry rather than moving through it. */
+    private readonly mapWorld: NavWorld
+    private readonly blockers: NavBlockerSet
     private readonly settings: NavGenerationSettings
     private readonly log: (message: string) => void
 
@@ -149,16 +154,24 @@ export class NavMeshGenerator {
     private readonly jumps: JumpBuilder | undefined
     private isSearchingJumps = false
 
-    constructor(mesh: NavMesh, world: NavWorld, settings: Partial<NavGenerationSettings> = {}, log: (message: string) => void = () => {}) {
+    constructor(
+        mesh: NavMesh,
+        world: NavWorld,
+        settings: Partial<NavGenerationSettings> = {},
+        log: (message: string) => void = () => {},
+        blockers: readonly NavBlocker[] = []
+    ) {
         this.mesh = mesh
-        this.world = world
+        this.mapWorld = world
+        this.blockers = new NavBlockerSet(blockers)
+        this.world = this.blockers.addToWorld(world)
         this.settings = { ...DEFAULT_GENERATION_SETTINGS, ...settings }
         this.log = log
 
         const { jumpHeight, slopeLimit } = this.settings
         if (jumpHeight !== undefined && !(jumpHeight >= StepHeight)) throw new Error(`jumpHeight must be at least ${StepHeight}, got ${jumpHeight}`)
         this.climbHeight = jumpHeight ?? ClimbUpHeight
-        this.jumps = jumpHeight === undefined ? undefined : new JumpBuilder(mesh, world, this.nodes, jumpHeight, slopeLimit)
+        this.jumps = jumpHeight === undefined ? undefined : new JumpBuilder(mesh, this.world, this.blockers, this.nodes, jumpHeight, slopeLimit)
     }
 
     get phase(): NavGenerationPhase {
@@ -179,12 +192,12 @@ export class NavMeshGenerator {
 
     /**
      * `nav_mark_walkable` / `AddWalkableSeeds`: snap to the sampling grid, find the ground and add a seed.
-     * Returns false if no ground was found below the position.
+     * Returns false if no ground was found below the position, or a nav blocker covers it.
      */
     addWalkableSeed(position: Vector): boolean {
         const pos = vec(SnapToGrid(position.x), SnapToGrid(position.y), position.z)
         const ground = this.findGroundForNode(pos)
-        if (!ground) return false
+        if (!ground || this.blockers.isPositionBlocked(ground.pos)) return false
 
         this.seeds.push({
             pos: vec(RoundToUnits(ground.pos.x, GenerationStepSize), RoundToUnits(ground.pos.y, GenerationStepSize), ground.pos.z),
@@ -196,6 +209,7 @@ export class NavMeshGenerator {
     /**
      * `CNavMesh::CreateLadder( absMin, absMax )`: add a ladder from its world bounds.
      * `facing` is the direction its climbable side faces, worked out from the surrounding walls if not given.
+     * A ladder with a nav blocker in the way is left out of the mesh.
      */
     addLadder(absMin: Vector, absMax: Vector, facing?: NavDirType): NavLadder {
         // compute top & bottom of ladder
@@ -219,7 +233,7 @@ export class NavMeshGenerator {
         for (let t = 0.0; t <= length; t += inc) {
             const on = vadd(ladder.bottom, vscale(along, t))
             const out = vadd(on, vscale(ladder.normal, minLadderClearance))
-            const result = this.world.traceLine(on, out, "solid")
+            const result = this.mapWorld.traceLine(on, out, "solid")
             if (result.fraction === 1.0 && !result.startSolid) {
                 ladder.bottom = on
                 break
@@ -230,7 +244,7 @@ export class NavMeshGenerator {
         for (let t = 0.0; t <= length; t += inc) {
             const on = vsub(ladder.top, vscale(along, t))
             const out = vadd(on, vscale(ladder.normal, minLadderClearance))
-            const result = this.world.traceLine(on, out, "solid")
+            const result = this.mapWorld.traceLine(on, out, "solid")
             if (result.fraction === 1.0 && !result.startSolid) {
                 ladder.top = on
                 break
@@ -239,6 +253,15 @@ export class NavMeshGenerator {
 
         ladder.length = vlength(vsub(ladder.top, ladder.bottom))
         ladder.setDir(ladder.dir) // now that we've adjusted the top and bottom, re-check the normal
+
+        const bottomPos = vcopy(ladder.bottom)
+        const topPos = vcopy(ladder.top)
+        AddDirectionVector(bottomPos, ladder.dir, HalfHumanWidth)
+        AddDirectionVector(topPos, ladder.dir, HalfHumanWidth)
+        if (this.blockers.isMoveBlocked(bottomPos, topPos)) {
+            this.log(`Ladder at (${ladder.bottom.x}, ${ladder.bottom.y}, ${ladder.bottom.z}) is blocked, ignoring it.`)
+            return ladder
+        }
 
         // Valve calls ConnectGeneratedLadder here as well, but with no areas yet it finds nothing.
         this.mesh.ladderList.push(ladder)
@@ -270,7 +293,7 @@ export class NavMeshGenerator {
         // "pull in" traceline from bottom and top in case ladder abuts floor and/or ceiling
         const from = vadd(vadd(ladder.bottom, sideways(GenerationStepSize)), vec(0.0, 0.0, GenerationStepSize / 2))
         const to = vadd(vadd(ladder.top, sideways(GenerationStepSize)), vec(0.0, 0.0, -GenerationStepSize / 2))
-        const result = this.world.traceLine(from, to, "solid")
+        const result = this.mapWorld.traceLine(from, to, "solid")
         return result.fraction !== 1.0 || result.startSolid ? wallOnPositiveSide : wallOnNegativeSide
     }
 
@@ -278,12 +301,12 @@ export class NavMeshGenerator {
     private ladderWallDistance(on: Vector, direction: Vector, halfDepth: number): number {
         const reach = halfDepth + GenerationStepSize
         const end = vadd(on, vscale(direction, reach))
-        const result = this.world.traceLine(on, end, "solid")
+        const result = this.mapWorld.traceLine(on, end, "solid")
         if (!result.startSolid) return result.fraction * reach
 
         // the ladder itself is solid or sunk into the wall, so start from just outside its bounds instead
         const outside = halfDepth + 0.1
-        const outsideResult = this.world.traceLine(vadd(on, vscale(direction, outside)), end, "solid")
+        const outsideResult = this.mapWorld.traceLine(vadd(on, vscale(direction, outside)), end, "solid")
         return outsideResult.startSolid ? outside : outside + outsideResult.fraction * (reach - outside)
     }
 
@@ -480,6 +503,8 @@ export class NavMeshGenerator {
                 // overlap and displacement tests
                 if (this.isRejectedNodePosition(to)) return true
 
+                if (this.blockers.isMoveBlocked(currentNode.pos, to)) return true
+
                 // cs_script can't tell displacement surfaces apart
                 const isOnDisplacement = false
 
@@ -620,7 +645,7 @@ export class NavMeshGenerator {
             // make sure this point is not on the other side of a wall
             const fudge = 4.0
             const result = this.world.traceHull(vadd(center, vec(0, 0, fudge)), vadd(tryPos, vec(0, 0, fudge)), NavTraceMins, NavTraceMaxs, "solid")
-            if (result.fraction !== 1.0 || result.startSolid) continue
+            if (result.fraction !== 1.0 || result.startSolid || this.blockers.isPositionBlocked(tryPos)) continue
 
             // if no node exists here, create one and continue the search
             if (this.nodes.getNode(tryPos) === null) return this.nodes.create(tryPos, ground.normal, null, false)
@@ -633,7 +658,7 @@ export class NavMeshGenerator {
     private findGroundForNode(pos: Vector): { pos: Vector; normal: Vector } | null {
         const start = vec(pos.x, pos.y, pos.z + DuckHullMaxZ - 0.1)
         const end = vec(pos.x, pos.y, pos.z - DeathDrop)
-        const tr = this.world.traceHull(start, end, NavTraceMins, NavTraceMaxs, "walkable")
+        const tr = this.mapWorld.traceHull(start, end, NavTraceMins, NavTraceMaxs, "walkable")
         // Valve accepts any trace that is not all-solid; a trace that found no ground at all would seed the
         // sampling in mid air, so that is rejected here too.
         if (tr.allSolid || tr.fraction >= 1.0) return null
@@ -951,7 +976,7 @@ export class NavMeshGenerator {
         return true
     }
 
-    /** Number of consecutive closed cells starting at `node` and going east. Node links don't change once sampling is done. */
+    /** Number of consecutive closed cells without a nav blocker in them, starting at `node` and going east. Node links don't change once sampling is done. */
     private closedCellRunEast(node: NavNode): number {
         const cached = this.closedCellRuns.get(node)
         if (cached !== undefined) return cached
@@ -965,7 +990,7 @@ export class NavMeshGenerator {
                 tail = known
                 break
             }
-            if (!current.isClosedCell()) {
+            if (!current.isClosedCell() || this.isCellBlocked(current)) {
                 this.closedCellRuns.set(current, 0)
                 break
             }
@@ -976,6 +1001,14 @@ export class NavMeshGenerator {
             if (current) this.closedCellRuns.set(current, ++tail)
         }
         return this.closedCellRuns.get(node) ?? 0
+    }
+
+    /** Is there a nav blocker in the closed cell with this node as its NW corner? */
+    private isCellBlocked(node: NavNode): boolean {
+        const east = node.getConnectedNode(EAST)
+        const south = node.getConnectedNode(SOUTH)
+        const southEast = east?.getConnectedNode(SOUTH)
+        return !!east && !!south && !!southEast && this.blockers.isGroundBlocked(node.pos, east.pos, southEast.pos, south.pos)
     }
 
     /**
@@ -1654,7 +1687,7 @@ export class NavMeshGenerator {
         // total height change must exceed a single step to be stairs
         if (Math.abs(start.z - end.z) > StepHeight) {
             // initialize the height delta
-            let trace = this.world.traceHull(vadd(start, traceOffset), vsub(start, traceOffset), hullMins, hullMaxs, "solid")
+            let trace = this.mapWorld.traceHull(vadd(start, traceOffset), vsub(start, traceOffset), hullMins, hullMaxs, "solid")
             if (trace.startSolid) return STAIRS_NO
             let priorHeight = trace.endPos.z
 
@@ -1663,7 +1696,7 @@ export class NavMeshGenerator {
             for (let t = 0.0; t <= 1.0; t = Math.fround(t + traceIncrement)) {
                 const pos = vadd(start, vscale(vsub(end, start), t))
 
-                trace = this.world.traceHull(vadd(pos, traceOffset), vsub(pos, traceOffset), hullMins, hullMaxs, "solid")
+                trace = this.mapWorld.traceHull(vadd(pos, traceOffset), vsub(pos, traceOffset), hullMins, hullMaxs, "solid")
                 if (trace.startSolid) return STAIRS_NO
 
                 const height = trace.endPos.z
@@ -2236,6 +2269,9 @@ export class NavMeshGenerator {
             const lowestNormalZ = Math.min(normal.z, otherNormal.z)
             if (lowestNormalZ < this.settings.slopeLimit) vecAreasToRemove.push(area)
 
+            const [nw, ne, se, sw] = area.corners
+            if (this.blockers.isGroundBlocked(nw, ne, se, sw)) vecAreasToRemove.push(area)
+
             for (let it2 = it + 1; it2 < vecObstacleTopAreas.length; it2++) {
                 const areaOther = vecObstacleTopAreas[it2]
                 if (!areaOther || !area.isOverlappingArea(areaOther)) continue
@@ -2426,11 +2462,12 @@ export class NavMeshGenerator {
 
                     vecCorner[0] = vcopy(result.trace.endPos)
 
-                    // create a new nav area
-                    const areaNew = this.mesh.createArea()
-
                     // arrange the corners of the new nav area by compass direction
                     const { nw, ne, se, sw } = classifyCorners(vecCorner)
+                    if (this.blockers.isGroundBlocked(nw, ne, se, sw)) continue
+
+                    // create a new nav area
+                    const areaNew = this.mesh.createArea()
                     areaNew.build(nw, ne, se, sw)
 
                     // add it to the nav area list
@@ -2465,6 +2502,7 @@ export class NavMeshGenerator {
         AddDirectionVector(center, ladder.dir, HalfHumanWidth)
 
         ladder.bottomArea = this.mesh.getNearestArea(center) ?? null
+        if (ladder.bottomArea && this.blockers.isMoveBlocked(center, ladder.bottomArea.getClosestPointOnArea(center))) ladder.bottomArea = null
         if (!ladder.bottomArea) {
             this.log(`ERROR: Unconnected ladder bottom at ( ${ladder.bottom.x}, ${ladder.bottom.y}, ${ladder.bottom.z} )`)
         } else {

@@ -27,6 +27,7 @@ import {
 import { type Vector, vcopy, vec } from "../math.js"
 import type { NavMesh } from "../mesh.js"
 import type { NavWorld } from "../world.js"
+import type { NavBlockerSet } from "./blockers.js"
 import type { NavNode, NavNodeSet } from "./node.js"
 
 /** Spacing of the points tested for perches. */
@@ -59,6 +60,7 @@ const isLevel = (a: Vector, b: Vector): boolean => Math.abs(a.z - b.z) <= StepHe
 export class JumpBuilder {
     private readonly mesh: NavMesh
     private readonly world: NavWorld
+    private readonly blockers: NavBlockerSet
     private readonly nodes: NavNodeSet
     private readonly jumpHeight: number
     private readonly slopeLimit: number
@@ -72,9 +74,10 @@ export class JumpBuilder {
     private nodeCursor = 0
     private spotCursor = 0
 
-    constructor(mesh: NavMesh, world: NavWorld, nodes: NavNodeSet, jumpHeight: number, slopeLimit: number) {
+    constructor(mesh: NavMesh, world: NavWorld, blockers: NavBlockerSet, nodes: NavNodeSet, jumpHeight: number, slopeLimit: number) {
         this.mesh = mesh
         this.world = world
+        this.blockers = blockers
         this.nodes = nodes
         this.jumpHeight = jumpHeight
         this.slopeLimit = slopeLimit
@@ -226,8 +229,14 @@ export class JumpBuilder {
         if (size.west + size.east < MIN_PERCH_SIZE || size.north + size.south < MIN_PERCH_SIZE) return null
 
         const corner = (x: number, y: number): Vector => vec(center.pos.x + x, center.pos.y + y, planeZ(center, center.pos.x + x, center.pos.y + y))
+        const nw = corner(-size.west, -size.north)
+        const ne = corner(size.east, -size.north)
+        const se = corner(size.east, size.south)
+        const sw = corner(-size.west, size.south)
+        if (this.blockers.isGroundBlocked(nw, ne, se, sw)) return null
+
         const area = this.mesh.createArea()
-        area.build(corner(-size.west, -size.north), corner(size.east, -size.north), corner(size.east, size.south), corner(-size.west, size.south))
+        area.build(nw, ne, se, sw)
         area.attributeFlags = NavAttribute.NO_MERGE | NavAttribute.OBSTACLE_TOP | (room === "crouch" ? NavAttribute.CROUCH : 0)
         this.mesh.areaList.push(area)
         this.mesh.addNavArea(area)
@@ -336,12 +345,12 @@ export class JumpBuilder {
     private walk(from: Vector, x: number, y: number): Spot | null {
         const steps = Math.max(Math.ceil(Math.hypot(x - from.x, y - from.y) / MEASURE_STEP), 1)
         let current: Spot | null = null
-        let z = from.z
+        let previous = from
         for (let i = 1; i <= steps; ++i) {
             const t = i / steps
-            current = this.drop(vec(from.x + (x - from.x) * t, from.y + (y - from.y) * t, z + MEASURE_STEP * 2), z - MEASURE_STEP * 2)
-            if (!current) return null
-            z = current.pos.z
+            current = this.drop(vec(from.x + (x - from.x) * t, from.y + (y - from.y) * t, previous.z + MEASURE_STEP * 2), previous.z - MEASURE_STEP * 2)
+            if (!current || this.blockers.isMoveBlocked(previous, current.pos)) return null
+            previous = current.pos
         }
         return current
     }
@@ -350,6 +359,7 @@ export class JumpBuilder {
     private drop(from: Vector, minZ: number): Spot | null {
         const result = this.world.traceHull(from, vec(from.x, from.y, minZ), NavTraceMins, NavTraceMaxs, "walkable")
         if (result.startSolid || result.fraction >= 1.0 || result.normal.z < this.slopeLimit) return null
+        if (this.blockers.isPositionBlocked(result.endPos)) return null
         return { pos: vcopy(result.endPos), normal: vcopy(result.normal) }
     }
 

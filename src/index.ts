@@ -23,6 +23,7 @@ export {
 } from "./constants.js"
 export { type Cs2WorldOptions, createCs2World, DEFAULT_WALKABLE_CLASSNAMES } from "./cs2-world.js"
 export { DEFAULT_DEBUG_PALETTE, type NavDebugOptions, type NavDebugPalette, type NavPathDrawOptions } from "./debug.js"
+export type { NavBlocker, NavBlockerBox, NavBlockerFace } from "./generate/blockers.js"
 export {
     DEFAULT_GENERATION_SETTINGS,
     type NavGenerationPhase,

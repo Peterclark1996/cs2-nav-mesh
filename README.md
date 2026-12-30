@@ -78,6 +78,7 @@ generateNavMeshAsync({ origin: { x: 0, y: 0, z: 0 }, settings: { jumpHeight: 58 
 | `origin` | T spawn | Position, or list of positions, to start from. Only places that can be reached from there are covered. |
 | `useSpawnPoint` | `true` without an `origin` | Also start from the spawn point. |
 | `ladders` | `[]` | Ladders in the map, as `{ mins, maxs, facing? }` world bounds. They can't be detected, so copy them from Hammer. `facing` is the `NavDirection` the climbable side faces, by default away from the nearest wall. |
+| `blockers` | `[]` | Places to keep the mesh out of. See [Blockers](#blockers). |
 | `ignoreEntities` | `[]` | Entities to treat as if they aren't there. Players are always ignored. |
 | `walkableClassnames` | doors and breakables | Classnames of entities that can be walked through. |
 | `log` | `false` | `true` to log progress to the console, or a function to receive the messages. |
@@ -85,6 +86,26 @@ generateNavMeshAsync({ origin: { x: 0, y: 0, z: 0 }, settings: { jumpHeight: 58 
 | `msPerTick` | `8` | Milliseconds of work per server tick. `generateNavMeshAsync` only. |
 | `onProgress` | none | Function called every tick with the current progress. `generateNavMeshAsync` only. |
 | `settings` | see below | Fine tuning for the generator. |
+
+### Blockers
+
+`blockers` is a list of boxes and triangular faces, in world positions, in any combination:
+
+```ts
+generateNavMeshAsync({
+    blockers: [
+        { mins: { x: 0, y: 0, z: 0 }, maxs: { x: 128, y: 64, z: 128 } }, // a box
+        [{ x: 0, y: 0, z: 0 }, { x: 256, y: 0, z: 0 }, { x: 0, y: 256, z: 128 }] // the three corners of a face
+    ]
+})
+```
+
+There are no areas anywhere a player would touch a blocker, and no connections through one. A face blocks from both sides,
+and can also be laid flat on the floor to block the ground it covers. Use two faces to make a rectangle.
+
+Only places that can be reached are covered, so blocking the only way into a room leaves out the whole room.
+
+### Settings
 
 These go inside `settings`:
 

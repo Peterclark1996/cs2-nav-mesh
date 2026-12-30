@@ -1,6 +1,7 @@
 import { type Entity, Instance } from "cs_script/point_script"
 import type { NavDirType } from "./constants.js"
 import { createCs2World } from "./cs2-world.js"
+import type { NavBlocker } from "./generate/blockers.js"
 import { type NavGenerationPhase, type NavGenerationSettings, NavMeshGenerator } from "./generate/generator.js"
 import type { Vector } from "./math.js"
 import { NavMesh } from "./mesh.js"
@@ -33,6 +34,11 @@ export interface GenerateNavMeshOptions {
     useSpawnPoint?: boolean
     /** Ladders in the map. cs_script can't read brush bounds, so pass them in (e.g. from Hammer). */
     ladders?: readonly NavLadderBounds[]
+    /**
+     * Boxes (`{ mins, maxs }`) and triangular faces (`[a, b, c]`) to keep the mesh out of, in any combination. No area
+     * is made where a player would touch one, and no connection goes through one.
+     */
+    blockers?: readonly NavBlocker[]
     /** Generation console variables (`nav_slope_limit`, `nav_area_max_size`, ...). Valve's defaults otherwise. */
     settings?: Partial<NavGenerationSettings>
     /** Entities to ignore in every trace (players are always ignored). */
@@ -91,11 +97,11 @@ const findSpawnPoint = (): Vector | undefined => {
 const createGenerator = (options: GenerateNavMeshOptions): { generator: NavMeshGenerator; world: NavWorld; log: (message: string) => void } => {
     const log = resolveLog(options.log)
     const world = options.world ?? createCs2World({ ignoreEntities: options.ignoreEntities, walkableClassnames: options.walkableClassnames })
-    const generator = new NavMeshGenerator(new NavMesh({ world }), world, options.settings, log)
+    const generator = new NavMeshGenerator(new NavMesh({ world }), world, options.settings, log, options.blockers)
 
     const origins = options.origin === undefined ? [] : isVector(options.origin) ? [options.origin] : options.origin
     for (const origin of origins) {
-        if (!generator.addWalkableSeed(origin)) log(`No ground below origin (${origin.x}, ${origin.y}, ${origin.z}), ignoring it.`)
+        if (!generator.addWalkableSeed(origin)) log(`No walkable ground below origin (${origin.x}, ${origin.y}, ${origin.z}), ignoring it.`)
     }
 
     for (const ladder of options.ladders ?? []) generator.addLadder(ladder.mins, ladder.maxs, ladder.facing)
