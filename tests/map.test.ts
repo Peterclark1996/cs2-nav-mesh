@@ -5,7 +5,7 @@ import { resetFake } from "./fake-instance.js"
 
 beforeEach(resetFake)
 
-/** A small multi-level arena: stairs up to a balcony over the floor, a ramp, crates, a fence and a ladder. */
+/** A small multi-level arena: stairs up to a balcony over the floor, a ramp, blocks, a fence and a ladder. */
 const arena = (): Brush[] => {
     const brushes: Brush[] = [
         floor(800),
@@ -19,7 +19,7 @@ const arena = (): Brush[] => {
         // ramp on the east side up to a platform
         ramp({ x: 300, y: 200, z: -64 }, { x: 500, y: 400, z: 80 }, "+x"),
         box({ x: 500, y: 200, z: -64 }, { x: 780, y: 400, z: 80 }),
-        // crates
+        // blocks
         box({ x: -300, y: 100, z: 0 }, { x: -236, y: 164, z: 64 }),
         box({ x: -236, y: 100, z: 0 }, { x: -172, y: 164, z: 32 }),
         // a low fence
@@ -62,19 +62,19 @@ describe("a multi-level map", () => {
         const floorPos = { x: 0, y: 300, z: 0 }
         const balcony = { x: 0, y: -650, z: 128 }
         const platform = { x: 650, y: 300, z: 80 }
-        const crateTop = { x: -268, y: 132, z: 64 }
+        const blockTop = { x: -268, y: 132, z: 64 }
 
         expect(mesh.getArea(balcony)).toBeDefined()
         expect(mesh.getArea(platform)).toBeDefined()
-        expect(mesh.getArea(crateTop)).toBeDefined()
+        expect(mesh.getArea(blockTop)).toBeDefined()
 
         for (const target of [balcony, platform]) {
             expect(mesh.findPath(floorPos, target)?.complete).toBe(true)
             expect(mesh.findPath(target, floorPos)?.complete).toBe(true)
         }
-        // the crate can be reached by stepping up the smaller crate, and dropped down from
-        expect(mesh.findPath(floorPos, crateTop)?.complete).toBe(true)
-        expect(mesh.findPath(crateTop, floorPos)?.complete).toBe(true)
+        // the block can be reached by stepping up the smaller block, and dropped down from
+        expect(mesh.findPath(floorPos, blockTop)?.complete).toBe(true)
+        expect(mesh.findPath(blockTop, floorPos)?.complete).toBe(true)
     })
 
     test("areas under the balcony don't overhang areas they connect to", () => {

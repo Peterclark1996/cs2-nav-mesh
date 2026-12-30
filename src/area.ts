@@ -387,6 +387,9 @@ export class NavArea {
             if (fromPos.x < leftMargin) closePos.x = leftMargin
             else if (fromPos.x > rightMargin) closePos.x = rightMargin
             else closePos.x = fromPos.x
+
+            // Not in Valve's code: stay on our edge if the areas are diagonal to each other (see computePortal)
+            closePos.x = Math.min(Math.max(closePos.x, this.nwCorner.x), this.seCorner.x)
         } else {
             closePos.x = dir === WEST ? this.nwCorner.x : this.seCorner.x
 
@@ -405,6 +408,8 @@ export class NavArea {
             if (fromPos.y < topMargin) closePos.y = topMargin
             else if (fromPos.y > bottomMargin) closePos.y = bottomMargin
             else closePos.y = fromPos.y
+
+            closePos.y = Math.min(Math.max(closePos.y, this.nwCorner.y), this.seCorner.y)
         }
 
         closePos.z = this.getZ(closePos.x, closePos.y)

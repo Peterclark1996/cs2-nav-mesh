@@ -53,6 +53,7 @@ import type { NavLadder } from "../ladder.js"
 import { toInt, type Vector, vadd, vcopy, vdist2DSqr, vdot, vec, vequals, vlength, vlengthSqr, vnormalize, vscale, vsub } from "../math.js"
 import type { NavMesh } from "../mesh.js"
 import type { NavTraceResult, NavWorld } from "../world.js"
+import { JumpBuilder } from "./jumps.js"
 import { type NavNode, NavNodeSet } from "./node.js"
 
 /** The generation console variables, with Valve's defaults. */
@@ -75,6 +76,12 @@ export interface NavGenerationSettings {
     fixupJumpAreas: boolean
     /** `nav_generate_jump_connections`: if disabled, don't generate jump connections from jump areas. */
     generateJumpConnections: boolean
+    /**
+     * Not in Valve's generator: how high a jump can climb, in units. When set, areas are also generated on surfaces
+     * too small for Valve's 25 unit grid, connected to everything within a jump.
+     * Leave it undefined for Valve's behaviour, which climbs up to `ClimbUpHeight` (58) but skips those.
+     */
+    jumpHeight?: number
 }
 
 export const DEFAULT_GENERATION_SETTINGS: Readonly<NavGenerationSettings> = {
@@ -100,6 +107,7 @@ export type NavGenerationPhase =
     | "jump areas"
     | "obstacle tops"
     | "fixups"
+    | "jumps"
     | "ladders"
     | "done"
 
@@ -137,12 +145,20 @@ export class NavMeshGenerator {
     private readonly rejectedPositions = new Map<string, boolean>()
     private readonly validCrouchAreas = new Map<NavNode, boolean>()
     private readonly closedCellRuns = new Map<NavNode, number>()
+    private readonly climbHeight: number
+    private readonly jumps: JumpBuilder | undefined
+    private isSearchingJumps = false
 
     constructor(mesh: NavMesh, world: NavWorld, settings: Partial<NavGenerationSettings> = {}, log: (message: string) => void = () => {}) {
         this.mesh = mesh
         this.world = world
         this.settings = { ...DEFAULT_GENERATION_SETTINGS, ...settings }
         this.log = log
+
+        const { jumpHeight, slopeLimit } = this.settings
+        if (jumpHeight !== undefined && !(jumpHeight >= StepHeight)) throw new Error(`jumpHeight must be at least ${StepHeight}, got ${jumpHeight}`)
+        this.climbHeight = jumpHeight ?? ClimbUpHeight
+        this.jumps = jumpHeight === undefined ? undefined : new JumpBuilder(mesh, world, this.nodes, jumpHeight, slopeLimit)
     }
 
     get phase(): NavGenerationPhase {
@@ -324,6 +340,13 @@ export class NavMeshGenerator {
     private sampleStep(): boolean {
         // take a step
         for (;;) {
+            if (this.currentNode === null && this.isSearchingJumps && this.jumps) {
+                const found = this.jumps.searchStep()
+                if (found === "done") return false
+                this.currentNode = found
+                return true
+            }
+
             if (this.currentNode === null) {
                 // sampling is complete from current seed, try next one
                 this.currentNode = this.getNextWalkableSeedNode()
@@ -341,7 +364,12 @@ export class NavMeshGenerator {
                     }
 
                     // all seeds exhausted, sampling complete
-                    if (this.currentNode === null) return false
+                    if (this.currentNode === null) {
+                        if (!this.jumps) return false
+                        // everything that can be walked to is sampled, so look for what can only be jumped to
+                        this.isSearchingJumps = true
+                        return true
+                    }
                 }
             }
 
@@ -398,9 +426,9 @@ export class NavMeshGenerator {
                     to = vcopy(adjacent.trace.endPos)
                     toNormal = vcopy(adjacent.trace.normal)
                 } else {
-                    // test going up ClimbUpHeight
+                    // test going up climbHeight
                     let success = false
-                    for (let height = StepHeight; height <= ClimbUpHeight; height += 1.0) {
+                    for (let height = StepHeight; height <= this.climbHeight; height += 1.0) {
                         let start = vcopy(from)
                         let end = vcopy(pos)
                         start.z += height
@@ -548,7 +576,8 @@ export class NavMeshGenerator {
         source.connectTo(node, dir, obstacleHeight, obstacleStartDist, obstacleEndDist)
 
         // optimization: if deltaZ changes very little, assume connection is commutative
-        const zTolerance = 50.0
+        // (unless it could be too high to climb back up, which only happens with a low jumpHeight)
+        const zTolerance = Math.min(50.0, this.climbHeight)
         const deltaZ = source.pos.z - destPos.z
         if (Math.abs(deltaZ) < zTolerance) {
             if (obstacleHeight > 0) obstacleHeight = Math.max(obstacleHeight + deltaZ, 0)
@@ -749,6 +778,12 @@ export class NavMeshGenerator {
 
         this.phaseValue = "fixups"
         yield* this.fixUpGeneratedAreas()
+
+        if (this.jumps) {
+            this.phaseValue = "jumps"
+            this.log("Connecting jumps...")
+            yield* this.jumps.build()
+        }
 
         this.phaseValue = "ladders"
         for (const ladder of this.mesh.ladderList) {
@@ -1084,7 +1119,7 @@ export class NavMeshGenerator {
         const dz = fromPos.z - toPos.z
 
         // drop can't be too far, or too short (or nonexistant)
-        if (dz <= JumpCrouchHeight || dz >= DeathDrop) return false
+        if (dz <= this.climbHeight || dz >= DeathDrop) return false
 
         // Check LOS out and down
         let from = vec(0, 0, 0)
@@ -1092,8 +1127,8 @@ export class NavMeshGenerator {
         let up: number
         let result: NavTraceResult
 
-        // Try to go up and out, up to ClimbUpHeight, to get over obstacles
-        for (up = 1.0; up <= ClimbUpHeight; up += 1.0) {
+        // Try to go up and out, up to climbHeight, to get over obstacles
+        for (up = 1.0; up <= this.climbHeight; up += 1.0) {
             from = vcopy(fromPos)
             to = vec(fromPos.x, fromPos.y, fromPos.z + up)
 
@@ -1110,7 +1145,7 @@ export class NavMeshGenerator {
             break
         }
 
-        if (up > ClimbUpHeight) return false
+        if (up > this.climbHeight) return false
 
         // We've made it up and out, so see if we can drop down
         from = to
