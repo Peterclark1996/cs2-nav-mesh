@@ -3,12 +3,13 @@
  * public query / path finding / debug / save API.
  */
 import { type Extent, extentIsOverlapping, NavArea } from "./area.js"
+import type { NavPoint } from "./clearance.js"
 import { HalfHumanHeight, StepHeight } from "./constants.js"
 import { createCs2World } from "./cs2-world.js"
 import { NavDebugDrawer, type NavDebugOptions, type NavPathDrawOptions } from "./debug.js"
 import { NavLadder } from "./ladder.js"
 import { type Vector, vec, vlengthSqr, vsub } from "./math.js"
-import { buildNavPath, type FindPathOptions, type NavPath } from "./pathfind.js"
+import { buildNavPath, type FindPathOptions, findClearPoint, type NavPath } from "./pathfind.js"
 import { type NavMeshJSON, serializeNavMesh } from "./serialize.js"
 import type { NavWorld } from "./world.js"
 
@@ -206,8 +207,16 @@ export class NavMesh {
         return buildNavPath(this, from, to, options)
     }
 
+    /**
+     * The closest place to `pos` that is at least `radius` away from walls and ledges, or as far as possible where there
+     * isn't enough room. Off-mesh positions use the nearest area. Returns undefined when the mesh is empty.
+     */
+    getClearPoint(pos: Vector, radius: number): NavPoint | undefined {
+        return findClearPoint(this, pos, radius)
+    }
+
     /** True if there is a path between the two positions. */
-    isReachable(from: Vector, to: Vector, options: Omit<FindPathOptions, "allowPartial"> = {}): boolean {
+    isReachable(from: Vector, to: Vector, options: Omit<FindPathOptions, "allowPartial" | "radius"> = {}): boolean {
         return this.findPath(from, to, { ...options, allowPartial: false }) !== undefined
     }
 

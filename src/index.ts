@@ -2,6 +2,7 @@
 
 export type { Extent, NavConnect } from "./area.js"
 export { NavArea } from "./area.js"
+export type { NavPoint } from "./clearance.js"
 export { decodeNavMesh, type EncodeNavMeshOptions, encodeNavMesh } from "./compact.js"
 export {
     ClimbUpHeight,
@@ -44,6 +45,14 @@ export {
 export { NavLadder } from "./ladder.js"
 export type { Vector } from "./math.js"
 export { NavMesh, type NavMeshOptions, type NearestAreaOptions } from "./mesh.js"
-export { defaultStepCost, type FindPathOptions, type NavPath, type NavPathSegment, type NavStepCost, type NavStepInfo } from "./pathfind.js"
+export {
+    defaultStepCost,
+    type FindPathOptions,
+    type NavPath,
+    type NavPathSegment,
+    type NavStepCost,
+    type NavStepInfo,
+    type NavWaypoint
+} from "./pathfind.js"
 export { NAV_MESH_JSON_FORMAT, NAV_MESH_JSON_VERSION, type NavAreaJSON, type NavLadderJSON, type NavMeshJSON } from "./serialize.js"
 export type { NavTraceFilter, NavTraceResult, NavWorld } from "./world.js"

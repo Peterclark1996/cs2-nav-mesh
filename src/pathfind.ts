@@ -3,7 +3,9 @@
  * (Source SDK 2013 `nav_pathfind.h`), including its sorted open list so ties resolve the same way.
  */
 import type { NavArea } from "./area.js"
+import { ClearanceSolver, type NavPoint } from "./clearance.js"
 import {
+    DIRECTIONS,
     GO_LADDER_DOWN,
     GO_LADDER_UP,
     LADDER_DOWN,
@@ -42,6 +44,12 @@ export interface FindPathOptions {
     maxPathLength?: number
     /** Custom step cost (see `NavStepCost`). */
     stepCost?: NavStepCost
+    /**
+     * Keep the path this far from walls and ledges, or as far as possible where there isn't enough room. This includes
+     * the goal, but not the places where the path jumps, drops or climbs. It doesn't change which route is taken.
+     * Default 0, which gives Valve's path.
+     */
+    radius?: number
 }
 
 /** One step of a path: the area entered and how it was entered. */
@@ -53,10 +61,24 @@ export interface NavPathSegment {
     ladder: NavLadder | undefined
 }
 
+/** One position of a path, and how to get there from the one before. */
+export interface NavWaypoint extends NavPoint {
+    /**
+     * How to cross from the previous waypoint's area into this one when it can't be walked: a ladder, or a jump or drop
+     * in this direction (`NavTraverse`). Undefined when walking. With a `radius`, that walk is on this waypoint's area
+     * all the way, apart from any gap between the two areas.
+     */
+    how: NavTraverseType | undefined
+    /** The ladder to use, for ladder traversals. */
+    ladder: NavLadder | undefined
+}
+
 export interface NavPath {
     /** World positions to move through, from the start position to the goal. */
     points: Vector[]
-    /** The areas the path passes through, in order. */
+    /** The same positions as `points`, with the area each is on and how to get there. */
+    waypoints: NavWaypoint[]
+    /** The areas the path was found through, in order. With a `radius`, the points can stray into the areas next to them. */
     segments: NavPathSegment[]
     /** Total length of `points`. */
     length: number
@@ -393,7 +415,9 @@ export const buildNavPath = (mesh: NavMesh, from: Vector, to: Vector, options: F
     }
     segments.reverse()
 
-    const points = computePathPoints(segments, from, found ? to : closestArea.centerPos)
+    const rawWaypoints = computeWaypoints(segments, from, found ? to : closestArea.centerPos)
+    const waypoints = options.radius ? clearWaypoints(rawWaypoints, options.radius, options.stepCost ?? defaultStepCost) : rawWaypoints
+    const points = waypoints.map(waypoint => waypoint.position)
     let length = 0
     for (let i = 1; i < points.length; ++i) {
         const a = points[i - 1]
@@ -401,16 +425,19 @@ export const buildNavPath = (mesh: NavMesh, from: Vector, to: Vector, options: F
         if (a && b) length += vdist(a, b)
     }
 
-    return { points, segments, length, complete: found }
+    return { points, waypoints, segments, length, complete: found }
 }
 
 /** Turn a list of areas into world positions: the start, the crossing point of each portal, and the goal. */
-const computePathPoints = (segments: readonly NavPathSegment[], start: Vector, goal: Vector): Vector[] => {
+const computeWaypoints = (segments: readonly NavPathSegment[], start: Vector, goal: Vector): NavWaypoint[] => {
     const first = segments[0]
     if (!first) return []
 
-    const points: Vector[] = [vec(start.x, start.y, first.area.getZ(start.x, start.y))]
-    let previous = points[0] ?? vcopy(start)
+    const waypoints: NavWaypoint[] = []
+    const add = (position: Vector, area: NavArea, how?: NavTraverseType, ladder?: NavLadder) => waypoints.push({ position, area, how, ladder })
+
+    let previous = vec(start.x, start.y, first.area.getZ(start.x, start.y))
+    add(previous, first.area)
 
     for (let i = 1; i < segments.length; ++i) {
         const fromSegment = segments[i - 1]
@@ -423,24 +450,74 @@ const computePathPoints = (segments: readonly NavPathSegment[], start: Vector, g
         if (how <= WEST) {
             // walk to the closest point on the shared edge
             const crossing = fromArea.computeClosestPointInPortal(toArea, how as NavDirType, previous)
-            points.push(crossing)
+            add(crossing, fromArea)
 
             // drop down / climb up to the next area's height if it is more than a step away
             const nextZ = toArea.getZ(crossing.x, crossing.y)
-            if (Math.abs(nextZ - crossing.z) > StepHeight) points.push(vec(crossing.x, crossing.y, nextZ))
+            if (Math.abs(nextZ - crossing.z) > StepHeight) add(vec(crossing.x, crossing.y, nextZ), toArea, how)
             previous = crossing
         } else if (toSegment.ladder) {
             const ladder = toSegment.ladder
-            if (how === GO_LADDER_UP) {
-                points.push(vcopy(ladder.bottom), vcopy(ladder.top))
-            } else {
-                points.push(vcopy(ladder.top), vcopy(ladder.bottom))
-            }
-            previous = points[points.length - 1] ?? previous
+            const [from, to] = how === GO_LADDER_UP ? [ladder.bottom, ladder.top] : [ladder.top, ladder.bottom]
+            add(vcopy(from), fromArea)
+            add(vcopy(to), toArea, how, ladder)
+            previous = vcopy(to)
         }
     }
 
     const last = segments[segments.length - 1]
-    if (last) points.push(vec(goal.x, goal.y, last.area.getZ(goal.x, goal.y)))
-    return points
+    if (last) add(vec(goal.x, goal.y, last.area.getZ(goal.x, goal.y)), last.area)
+    return waypoints
+}
+
+/** Move the walking parts of a path away from the edges of the mesh, leaving the jumps, drops and ladders between them. */
+const clearWaypoints = (waypoints: readonly NavWaypoint[], radius: number, stepCost: NavStepCost): NavWaypoint[] => {
+    const pathAreas = new Set(waypoints.map(waypoint => waypoint.area))
+    const solver = new ClearanceSolver(radius, (area, fromArea) => {
+        // don't stray into places the path wouldn't have gone
+        if (area.hasAttributes(NavAttribute.CROUCH) && !pathAreas.has(area)) return false
+        return stepCost(area, fromArea, { ladder: null, distance: vdist(area.centerPos, fromArea.centerPos) }) >= 0
+    })
+
+    const result: NavWaypoint[] = []
+    let walk: NavPoint[] = []
+    const finishWalk = (isGoal: boolean) => {
+        for (const point of solver.clearWalk(walk, !isGoal).slice(1)) result.push({ ...point, how: undefined, ladder: undefined })
+        walk = []
+    }
+    // the ends of ladders, and positions that were off the mesh, aren't quite on their area
+    const toMesh = ({ position, area }: NavPoint): NavPoint => ({ position: area.getClosestPointOnArea(position), area })
+
+    waypoints.forEach((waypoint, i) => {
+        const previous = waypoints[i - 1]
+        if (!previous || waypoint.how !== undefined) {
+            finishWalk(false)
+            result.push(waypoint)
+            walk = [toMesh(waypoint)]
+            return
+        }
+
+        const from = walk[walk.length - 1]
+        if (from && from.area !== waypoint.area && !canWalkInto(solver, from, waypoint.area)) {
+            // the areas are level but don't touch, so step over the gap between them
+            finishWalk(false)
+            const start = toMesh({ position: from.position, area: waypoint.area })
+            result.push({ ...start, how: undefined, ladder: undefined })
+            walk = [start]
+        }
+        walk.push(toMesh(waypoint))
+    })
+    finishWalk(true)
+    return result
+}
+
+const canWalkInto = (solver: ClearanceSolver, from: NavPoint, to: NavArea): boolean =>
+    DIRECTIONS.some(dir => from.area.isConnected(to, dir) && solver.canWalkAcross(from.area, to, dir, from.position))
+
+/** Move a position away from the edges of the mesh. */
+export const findClearPoint = (mesh: NavMesh, pos: Vector, radius: number): NavPoint | undefined => {
+    const area = mesh.getNearestArea(pos, { checkGround: false })
+    if (!area) return undefined
+    const solver = new ClearanceSolver(radius, (to, from) => !to.hasAttributes(NavAttribute.CROUCH) || from.hasAttributes(NavAttribute.CROUCH))
+    return solver.moveClear({ position: area.getClosestPointOnArea(pos), area })
 }
