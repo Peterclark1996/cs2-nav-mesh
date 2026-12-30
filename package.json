@@ -1,9 +1,13 @@
 {
     "name": "cs2-nav-mesh",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Valve's navigation mesh generator ported to TypeScript for cs_script in Counter-Strike 2 maps: generate a nav mesh at runtime, A* path finding, debug drawing and JSON save/load.",
     "type": "module",
     "license": "SEE LICENSE IN LICENSE-SOURCE-SDK",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/Peterclark1996/cs2-nav-mesh.git"
+    },
     "keywords": [
         "cs2",
         "counter-strike",
@@ -28,7 +32,8 @@
         "dist",
         "types",
         "README.md",
-        "LICENSE-SOURCE-SDK"
+        "LICENSE-SOURCE-SDK",
+        "thirdpartylegalnotices.txt"
     ],
     "sideEffects": false,
     "scripts": {

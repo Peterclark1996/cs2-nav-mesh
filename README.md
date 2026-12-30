@@ -101,11 +101,3 @@ These go inside `settings`:
 | `fixupJumpAreas` | `true` | Remove areas that are too steep to walk on once the areas around them are connected. |
 | `generateJumpConnections` | `true` | Connect areas across steep ground, and down drops. |
 
-## Developing
-
-```sh
-bun install
-bun test
-bun run lint
-bun run build
-```
